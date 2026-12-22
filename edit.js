@@ -1,0 +1,133 @@
+// The editing operations. A document is { name, header, layers }, with layers
+// listed top first and "depth" saying how far each is nested in folders.
+// Nothing here changes a document: every edit returns a new one, which is
+// what makes undo simple.
+if (typeof require !== "undefined") Object.assign(globalThis, require("./blend.js"));
+
+function newDocument(width, height, layers = [], name = "Untitled") {
+  return { name, header: { width, height }, layers };
+}
+
+function makeLayer(name, width, height, rgba, left = 0, top = 0) {
+  return { name, kind: "layer", depth: 0, visible: true, clipped: false, blend: "norm", opacity: 255, notDrawn: new Set(),
+    left, top, right: left + width, bottom: top + height, art: { width, height, rgba }, maskArt: null };
+}
+
+// A folder's contents follow it in the list. Returns where they stop.
+function blockEnd(layers, index) {
+  let end = index + 1;
+  while (end < layers.length && layers[end].depth > layers[index].depth) end++;
+  return end;
+}
+
+function setLayer(doc, index, props) {
+  return { ...doc, layers: doc.layers.map((l, i) => (i === index ? { ...l, ...props } : l)) };
+}
+
+function moveBox(box, dx, dy) {
+  return box && { ...box, left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy };
+}
+
+// Moves a layer and its mask. Moving a folder moves everything in it.
+function moveLayer(doc, index, dx, dy) {
+  const end = blockEnd(doc.layers, index);
+  return { ...doc, layers: doc.layers.map((l, i) => (i < index || i >= end ? l : { ...moveBox(l, dx, dy), maskArt: moveBox(l.maskArt, dx, dy) })) };
+}
+
+function removeLayer(doc, index) {
+  return { ...doc, layers: [...doc.layers.slice(0, index), ...doc.layers.slice(blockEnd(doc.layers, index))] };
+}
+
+function addLayer(doc, layer, index = 0) {
+  const depth = doc.layers[index]?.depth ?? 0;
+  return { ...doc, layers: [...doc.layers.slice(0, index), { ...layer, depth }, ...doc.layers.slice(index)] };
+}
+
+function duplicateLayer(doc, index) {
+  const copy = doc.layers.slice(index, blockEnd(doc.layers, index)).map((l) => ({ ...l }));
+  copy[0].name += " copy";
+  return { ...doc, layers: [...doc.layers.slice(0, index), ...copy, ...doc.layers.slice(index)] };
+}
+
+// Puts a layer "above", "below" or "inside" another one.
+// Returns the new document and where the layer ended up.
+function reorderLayer(doc, from, to, place) {
+  const { layers } = doc, end = blockEnd(layers, from), target = layers[to];
+  if (to >= from && to < end) return { doc, index: from }; // can't go inside itself
+  const at = place === "above" ? to : place === "inside" ? to + 1 : blockEnd(layers, to);
+  const shift = target.depth + (place === "inside" ? 1 : 0) - layers[from].depth;
+  const block = layers.slice(from, end).map((l) => ({ ...l, depth: l.depth + shift }));
+  const rest = [...layers.slice(0, from), ...layers.slice(end)], index = at > from ? at - block.length : at;
+  return { doc: { ...doc, layers: [...rest.slice(0, index), ...block, ...rest.slice(index)] }, index };
+}
+
+// One step up or down. At the edge of a folder, the layer steps out of it.
+function stepLayer(doc, index, up) {
+  const { layers } = doc, { depth } = layers[index];
+  let parent = index - 1;
+  while (parent >= 0 && layers[parent].depth >= depth) parent--;
+  if (up) {
+    let above = index - 1;
+    while (above >= 0 && layers[above].depth > depth) above--;
+    if (above >= 0) return reorderLayer(doc, index, above, "above");
+  } else {
+    const next = blockEnd(layers, index);
+    if (next < layers.length && layers[next].depth === depth) return reorderLayer(doc, index, next, "below");
+    if (parent >= 0) return reorderLayer(doc, index, parent, "below");
+  }
+  return { doc, index };
+}
+
+// The area a layer (or everything in a folder) covers, kept to the canvas.
+function layerArea({ header, layers }, index) {
+  let area = null;
+  for (const l of layers.slice(index, blockEnd(layers, index))) if (l.art) area = joinAreas(area, l);
+  if (!area) return null;
+  const left = Math.max(0, area.left), top = Math.max(0, area.top);
+  const right = Math.min(header.width, area.right), bottom = Math.min(header.height, area.bottom);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
+function joinAreas(a, b) {
+  if (!a || !b) return a || b;
+  return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
+}
+
+// How solid a layer is at one point, from 0 to 1.
+function solidAt(l, x, y) {
+  if (!l.art || x < l.left || y < l.top || x >= l.right || y >= l.bottom) return 0;
+  return (l.art.rgba[((y - l.top) * l.art.width + x - l.left) * 4 + 3] / 255) * (l.opacity / 255) * maskAt(l.maskArt, x, y);
+}
+
+// Finds the top layer you can see at a point, or -1.
+function layerAt({ layers }, x, y) {
+  for (let i = 0; i < layers.length; i++) {
+    const l = layers[i];
+    if (!l.visible) { i = blockEnd(layers, i) - 1; continue; }
+    if (solidAt(l, x, y) < 0.05) continue;
+    if (l.clipped) { // only shows where the layer it's clipped to does
+      let base = blockEnd(layers, i);
+      while (layers[base]?.depth === l.depth && layers[base].clipped) base = blockEnd(layers, base);
+      const b = layers[base];
+      if (b?.depth === l.depth && b.kind !== "folder" && (!b.visible || solidAt(b, x, y) < 0.05)) continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
+// Remembers past documents. They share their pixels, so this stays small.
+class History {
+  constructor(doc, limit = 60) { this.past = []; this.future = []; this.now = doc; this.limit = limit; }
+  add(doc) {
+    this.past.push(this.now);
+    if (this.past.length > this.limit) this.past.shift();
+    this.future = [];
+    this.now = doc;
+  }
+  undo() { if (this.past.length) { this.future.push(this.now); this.now = this.past.pop(); } }
+  redo() { if (this.future.length) { this.past.push(this.now); this.now = this.future.pop(); } }
+}
+
+if (typeof module !== "undefined")
+  module.exports = { newDocument, makeLayer, setLayer, moveLayer, removeLayer, addLayer, duplicateLayer, reorderLayer, stepLayer, layerArea, joinAreas, layerAt, History };

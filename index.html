@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PSD layer lab</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f3f3f2; --ink: #222; --soft: #63635f; --line: #d2d2cd; --pick: #dbe7fb; --accent: #1b5fc4; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #232324; --ink: #e6e6e3; --soft: #a3a39e; --line: #434345; --pick: #2c405f; --accent: #82b1ff; --bad: #ff9a90; } }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; max-width: 960px; margin: 5vh auto; padding: 0 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 17px; margin: 32px 0 8px; overflow-wrap: anywhere; }
+  p { margin: 4px 0; }
+  .soft { color: var(--soft); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 16px 0; }
+  button { font: inherit; color: inherit; background: none; border: 1px solid var(--soft); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #error { color: var(--bad); font-weight: 600; }
+  body.dragging { outline: 3px dashed var(--accent); outline-offset: 8px; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  @media (max-width: 640px) { .split { grid-template-columns: minmax(0, 1fr); } }
+  #layers { border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 420px; }
+  #layers button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 12px; }
+  #layers button:last-child { border-bottom: 0; }
+  #layers button:focus-visible { outline-offset: -2px; }
+  #layers [aria-pressed=true] { background: var(--pick); }
+  #layers .name { overflow-wrap: anywhere; }
+  #layers .soft { white-space: nowrap; }
+  .hidden .name { text-decoration: line-through; }
+  svg { width: 100%; display: block; position: relative; }
+  #stage { position: relative; }
+  #finished { position: absolute; }
+  #controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 14px; align-items: center; max-width: 460px; margin: 12px 0; }
+  #controls > .wide { grid-column: 1 / -1; }
+  fieldset { border: 0; padding: 0; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  legend { float: left; padding: 0; }
+  #verdict { font-weight: 600; }
+  #toleranceRow { margin: 8px 0; }
+  #toleranceRow input { width: 120px; }
+  [hidden] { display: none !important; }
+  select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--soft); border-radius: 6px; padding: 4px 8px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .canvas { fill: none; stroke: var(--soft); }
+  .box { fill: transparent; stroke: none; cursor: pointer; }
+  .box.on { stroke: var(--accent); stroke-width: 2; }
+  .canvas, .box { vector-effect: non-scaling-stroke; }
+  .checks { background: repeating-conic-gradient(#bbb 0 25%, #eee 0 50%) 0 0 / 16px 16px; }
+  #art canvas { display: block; max-width: 100%; }
+  #whole { max-height: 360px; border: 1px solid var(--line); }
+  #channels { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0; }
+  figure { margin: 0; width: 200px; }
+  figure canvas { max-height: 160px; border: 1px solid var(--line); }
+  figcaption { font-size: 14px; margin-top: 4px; }
+  h3 { font-size: 16px; margin: 24px 0 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  th { color: var(--soft); font-weight: 500; border: 0; }
+  td:nth-child(1), td:nth-child(3) { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  td:nth-child(1) { color: var(--soft); }
+  th, td:nth-child(1), td:nth-child(2) { overflow-wrap: normal; }
+  #layerBytes td:nth-child(3), #headerBytes td:nth-child(3) { width: 36%; }
+</style>
+
+<h1>PSD layer lab</h1>
+<p class="soft">Open a Photoshop file and change how its layers blend, and see the pixels and raw bytes inside each one.</p>
+<div class="row">
+  <button id="choose">Open a PSD file</button>
+  <button id="sample">Use the practice file</button>
+  <a href="editor.html" style="color: var(--accent)">Open the layer editor</a>
+  <input id="file" type="file" accept=".psd,.psb" hidden>
+</div>
+<p class="soft">You can also drop a file anywhere on this page. Files stay in your browser and are never uploaded.</p>
+<p id="error" role="alert"></p>
+
+<main id="main" hidden>
+  <h2 id="title"></h2>
+  <p id="about"></p>
+  <div class="split">
+    <div id="layers"></div>
+    <div>
+      <div id="stage">
+        <canvas id="finished" class="checks"></canvas>
+        <svg id="map" role="img" aria-label="The finished picture, with the selected layer outlined"></svg>
+      </div>
+      <fieldset id="views">
+        <legend class="soft">Show</legend>
+        <label><input type="radio" name="view" value="ours" checked> Rebuilt</label>
+        <label><input type="radio" name="view" value="saved"> Saved in the file</label>
+        <label><input type="radio" name="view" value="diff"> Differences</label>
+      </fieldset>
+      <p id="verdict" role="status"></p>
+      <div id="toleranceRow" class="row">
+        <label for="tolerance">Ignore differences up to</label>
+        <input id="tolerance" type="range" min="0" max="30" value="2"><output id="toleranceValue">2</output>
+      </div>
+      <p id="pictureNote" class="soft"></p>
+      <button id="reset" disabled>Undo all changes</button>
+    </div>
+  </div>
+  <section id="inside">
+  <h2 id="picked"></h2>
+  <div id="controls">
+    <label class="wide"><input id="visible" type="checkbox"> Visible</label>
+    <label for="blend">Blend mode</label>
+    <select id="blend"></select><span></span>
+    <label for="opacity">Opacity</label>
+    <input id="opacity" type="range" min="0" max="255"><output id="percent"></output>
+  </div>
+  <p class="soft">Changes only affect the picture on this page, not your file.</p>
+  <h3>Its pixels</h3>
+  <div id="art">
+    <p id="artNote" class="soft"></p>
+    <div id="pixels">
+      <canvas id="whole" class="checks"></canvas>
+      <h3>Its channels</h3>
+      <p class="soft">The file stores each one as a separate gray picture. Brighter means more of that color, or more solid.</p>
+      <div id="channels"></div>
+      <div id="steps">
+        <h3>Unpacking one row</h3>
+        <p class="soft" id="stepsNote"></p>
+        <table id="stepTable"></table>
+      </div>
+    </div>
+  </div>
+  <h3>Its record in the file</h3>
+  <table id="layerBytes"></table>
+  </section>
+  <h2>File header</h2>
+  <p class="soft">The first 26 bytes of every PSD.</p>
+  <table id="headerBytes"></table>
+</main>
+
+<script src="psd.js"></script>
+<script src="pixels.js"></script>
+<script src="blend.js"></script>
+<script src="compare.js"></script>
+<script src="sample.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let bytes, psd, current = 0, turn = 0, fileTurn = 0, queued = false;
+
+  function make(tag, props = {}, ...children) {
+    const el = document.createElement(tag);
+    Object.assign(el, props);
+    el.append(...children);
+    return el;
+  }
+
+  function hex(start, end) {
+    const shown = [...bytes.subarray(start, Math.min(end, start + 24))].map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    return end - start > 24 ? `${shown} … (${end - start} bytes)` : shown;
+  }
+
+  function fillTable(table, fields) {
+    const row = (tag, cells) => make("tr", {}, ...cells.map((c) => make(tag, { textContent: c })));
+    table.replaceChildren(row("th", ["At byte", "Field", "Raw bytes (hex)", "Meaning"]),
+      ...fields.map((f) => row("td", [f.start, f.name, hex(f.start, f.end), f.meaning])));
+  }
+
+  function pick(index) {
+    const layer = psd.layers[index];
+    current = index;
+    [...$("layers").children].forEach((el, i) => el.setAttribute("aria-pressed", i === index));
+    for (const box of $("map").querySelectorAll(".box")) box.classList.toggle("on", +box.dataset.index === index);
+    $("picked").textContent = `Inside "${layer.name}"`;
+    fillTable($("layerBytes"), layer.fields);
+    showControls(layer);
+    drawLayer(layer);
+  }
+
+  const modeName = (key) => BLEND_MODES[key] || key;
+
+  function showControls(layer) {
+    $("visible").checked = layer.visible;
+    $("opacity").value = layer.opacity;
+    $("percent").textContent = `${Math.round(layer.opacity / 2.55)}%`;
+    const keys = [...(layer.kind === "folder" ? ["pass"] : []), ...Object.keys(BLEND)];
+    if (!keys.includes(layer.blend)) keys.push(layer.blend);
+    $("blend").replaceChildren(...keys.map((k) => make("option", { value: k, textContent: modeName(k) })));
+    $("blend").value = layer.blend;
+  }
+
+  function labelLayer(el, layer) {
+    const about = [modeName(layer.blend), `${Math.round(layer.opacity / 2.55)}%`];
+    if (layer.clipped) about.push("clipped");
+    if (layer.mask && !layer.mask.off) about.push("masked");
+    if (!layer.visible) about.push("hidden");
+    el.classList.toggle("hidden", !layer.visible);
+    el.lastChild.textContent = about.join(", ");
+  }
+
+  const changed = (l) => l.visible !== l.saved.visible || l.blend !== l.saved.blend || l.opacity !== l.saved.opacity;
+
+  function change(props) {
+    const layer = psd.layers[current];
+    Object.assign(layer, props);
+    $("percent").textContent = `${Math.round(layer.opacity / 2.55)}%`;
+    labelLayer($("layers").children[current], layer);
+    $("reset").disabled = !psd.layers.some(changed);
+    drawPicture();
+  }
+
+  function describe({ different, count, worst, worstAt }, ours, edited) {
+    const mine = edited ? " This includes your changes." : "";
+    if (!different) return `Every pixel matches the picture saved in the file${worst ? `, to within ${worst} of 255` : " exactly"}.${mine}`;
+    const color = (p) => [0, 1, 2].map((c) => p[worstAt * 4 + c]).join(", "), share = (different / count) * 100;
+    const x = worstAt % psd.header.width, y = Math.floor(worstAt / psd.header.width);
+    return `${different.toLocaleString()} of ${count.toLocaleString()} pixels differ (${share < 0.1 ? "under 0.1" : share.toFixed(1)}%).${mine} ` +
+      `Biggest: ${worst} of 255 at ${x} across, ${y} down, where we made ${color(ours)} and the file has ${color(psd.saved)}.`;
+  }
+
+  // Redraws at most once per screen refresh, however fast the slider moves.
+  function drawPicture() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      if (!psd.ready) return;
+      const { header, layers } = psd;
+      const ours = stackLayers(psd), { width, height } = header, tolerance = +$("tolerance").value;
+      const view = document.querySelector("[name=view]:checked").value;
+      let picture = ours;
+      if (psd.saved) {
+        const result = comparePictures(ours, psd.saved, tolerance);
+        if (view === "saved") picture = psd.saved.slice();
+        if (view === "diff") picture = drawDifferences(psd.saved, result, tolerance);
+        $("verdict").textContent = describe(result, ours, layers.some(changed));
+      } else $("verdict").textContent = psd.savedProblem;
+      paint($("finished"), width, height, picture);
+      const notes = new Set();
+      for (const l of layers) {
+        if (l.problem) notes.add(`"${l.name}" was skipped: ${l.problem}`);
+        if (!l.visible) continue;
+        for (const n of l.notDrawn) notes.add(`"${l.name}" has a feature this page doesn't draw: ${n}.`);
+        if (l.kind !== "folder" && !BLEND[l.blend]) notes.add(`"${l.name}" uses ${modeName(l.blend)}, which is drawn as Normal.`);
+      }
+      const list = [...notes];
+      $("pictureNote").textContent = ["Rebuilt from the layers. Click the picture or the list to pick one.", ...list.slice(0, 4),
+        list.length > 4 ? `And ${list.length - 4} more.` : ""].join(" ").trim();
+    });
+  }
+
+  function paint(canvas, width, height, rgba) {
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
+    return canvas;
+  }
+
+  async function drawLayer(layer) {
+    const mine = ++turn;
+    $("pixels").hidden = true;
+    $("artNote").textContent = "Unpacking…";
+    let art;
+    try { art = await unpackLayer(bytes, layer, psd.header); }
+    catch (e) {
+      if (mine === turn) $("artNote").textContent = e instanceof PsdError ? e.message : "This layer couldn't be drawn.";
+      if (!(e instanceof PsdError)) console.error(e);
+      return;
+    }
+    if (mine !== turn) return; // another layer was picked meanwhile
+    if (!art) {
+      $("artNote").textContent = layer.kind === "folder" ? "A folder has no pixels of its own." : "This layer is empty.";
+      return;
+    }
+    const { width, height, channels, rgba } = art, size = width * height;
+    const packed = channels.reduce((sum, c) => sum + c.packed, 0), full = size * channels.length * (psd.header.depth / 8);
+    const notes = [`${width} × ${height} pixels. Packed into ${packed.toLocaleString()} bytes; unpacked, ${full.toLocaleString()}.`,
+      "Shown on its own, before opacity and blending."];
+    if (layer.channels.some((c) => c.id < -1)) notes.push("Its mask is applied in the finished picture, not here.");
+    if (psd.header.mode === 4) notes.push("CMYK colors are approximate.");
+    $("artNote").textContent = notes.join(" ");
+    paint($("whole"), width, height, rgba);
+
+    $("channels").replaceChildren(...channels.map(({ name, packing, packed, pixels }) => {
+      const gray = new Uint8ClampedArray(size * 4);
+      for (let i = 0; i < size; i++) { gray.fill(pixels[i], i * 4, i * 4 + 3); gray[i * 4 + 3] = 255; }
+      return make("figure", {}, paint(make("canvas"), width, height, gray),
+        make("figcaption", { textContent: `${name}: ${packed.toLocaleString()} bytes, ${packing}` }));
+    }));
+    showSteps(channels, width, height);
+    $("pixels").hidden = false;
+  }
+
+  // Shows how the middle row of the first channel is unpacked.
+  function showSteps(channels, width, height) {
+    const c = channels[0], y = height >> 1;
+    $("steps").hidden = c.packing !== "PackBits" || psd.header.depth !== 8;
+    if ($("steps").hidden) return;
+    const row = packedRows(c.data.subarray(2), height, psd.header.big)[y], steps = [...packBitsSteps(row)];
+    const plain = (n) => row[n].toString(16).padStart(2, "0"), limit = 10;
+    $("stepsNote").textContent = `Row ${y + 1} of the ${c.name} channel: ${row.length} bytes become ${width} pixels.` +
+      (steps.length > limit ? ` The first ${limit} of ${steps.length} steps:` : "");
+    const rows = steps.slice(0, limit).map((s) => [
+      Array.from({ length: Math.min(s.end - s.start, 12) }, (_, i) => plain(s.start + i)).join(" ") + (s.end - s.start > 12 ? " …" : ""),
+      s.copy ? `${row[s.start]} is under 128` : `257 − ${row[s.start]} = ${s.times}`,
+      s.copy ? `copy the next ${s.times} ${s.times === 1 ? "byte" : "bytes"}` : `repeat ${row[s.start + 1]}, ${s.times} times`]);
+    $("stepTable").replaceChildren(...[["Bytes", "Count byte", "Result"], ...rows].map((cells, i) =>
+      make("tr", {}, ...cells.map((t) => make(i ? "td" : "th", { textContent: t })))));
+  }
+
+  function drawMap() {
+    const { width, height } = psd.header, edge = Math.max(width, height) * 0.1;
+    const rect = (cls, x, y, w, h) => {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      for (const [k, v] of Object.entries({ class: cls, x, y, width: w, height: h })) el.setAttribute(k, v);
+      return el;
+    };
+    const across = width + 2 * edge, down = height + 2 * edge, share = (n, all) => `${(n / all) * 100}%`;
+    Object.assign($("finished").style, { left: share(edge, across), top: share(edge, down), width: share(width, across), height: share(height, down) });
+    $("stage").style.maxWidth = `${Math.round((420 * across) / down)}px`; // keeps tall pictures on screen
+    $("map").setAttribute("viewBox", `${-edge} ${-edge} ${width + 2 * edge} ${height + 2 * edge}`);
+    const boxes = psd.layers.map((l, i) => {
+      if (l.right <= l.left || l.bottom <= l.top) return null; // folders have no size
+      const box = rect("box", l.left, l.top, l.right - l.left, l.bottom - l.top);
+      box.dataset.index = i;
+      box.addEventListener("click", () => pick(i));
+      return box;
+    }).filter(Boolean).reverse(); // draw the bottom layer first
+    $("map").replaceChildren(rect("canvas", 0, 0, width, height), ...boxes);
+  }
+
+  async function show(newBytes, name) {
+    let result;
+    $("error").textContent = "";
+    try { result = readPsd(newBytes); }
+    catch (e) {
+      $("main").hidden = true;
+      $("error").textContent = e instanceof PsdError ? e.message : "Something went wrong reading this file.";
+      if (!(e instanceof PsdError)) console.error(e);
+      return;
+    }
+    bytes = newBytes;
+    psd = result;
+    for (const l of result.layers) l.saved = { visible: l.visible, blend: l.blend, opacity: l.opacity };
+    const mine = ++fileTurn;
+    const { header, layers } = psd;
+    $("main").hidden = false;
+    $("title").textContent = name;
+    const count = layers.filter((l) => l.kind === "layer").length;
+    $("about").textContent = `${header.width} × ${header.height} pixels, ${count} ${count === 1 ? "layer" : "layers"}` +
+      (count ? ". Pick one to look inside." : ". This file is flattened, so it has no separate layers.");
+    fillTable($("headerBytes"), header.fields);
+    $("layers").hidden = !layers.length;
+    $("layers").replaceChildren(...layers.map((l, i) => {
+      const label = make("span", { className: "name", textContent: (l.kind === "folder" ? "▾ " : "") + l.name });
+      label.style.paddingLeft = `${Math.min(l.depth, 8) * 18}px`;
+      const el = make("button", { type: "button" }, label, make("span", { className: "soft" }));
+      labelLayer(el, l);
+      el.addEventListener("click", () => pick(i));
+      return el;
+    }));
+    drawMap();
+    $("picked").textContent = "";
+    $("layerBytes").replaceChildren();
+    for (const id of ["stage", "inside"]) $(id).hidden = !layers.length;
+    for (const id of ["reset", "views", "verdict", "toleranceRow"]) $(id).hidden = !layers.length;
+    $("verdict").textContent = "";
+    document.querySelector("[name=view][value=ours]").checked = true;
+    $("reset").disabled = true;
+    $("finished").width = 0; // clears the last file's picture
+    $("pictureNote").textContent = layers.length ? "Stacking the layers…" : "";
+    if (!layers.length) return;
+    pick(0);
+    try { await loadPixels(newBytes, result); }
+    catch (e) {
+      if (mine === fileTurn) $("pictureNote").textContent = e instanceof PsdError ? e.message : "The picture couldn't be rebuilt.";
+      if (!(e instanceof PsdError)) console.error(e);
+      return;
+    }
+    try { result.saved = await loadSaved(newBytes, result); }
+    catch (e) {
+      result.savedProblem = e instanceof PsdError ? e.message : "The saved picture couldn't be read.";
+      if (!(e instanceof PsdError)) console.error(e);
+    }
+    if (mine !== fileTurn) return; // another file was opened meanwhile
+    for (const id of ["views", "toleranceRow"]) $(id).hidden = !result.saved;
+    result.ready = true;
+    drawPicture();
+  }
+
+  async function open(file) {
+    if (!file) return;
+    let data;
+    try { data = new Uint8Array(await file.arrayBuffer()); }
+    catch { $("main").hidden = true; $("error").textContent = "Your browser couldn't read that file."; return; }
+    show(data, file.name);
+  }
+
+  $("visible").addEventListener("change", (e) => change({ visible: e.target.checked }));
+  $("blend").addEventListener("change", (e) => change({ blend: e.target.value }));
+  $("opacity").addEventListener("input", (e) => change({ opacity: +e.target.value }));
+  $("views").addEventListener("change", drawPicture);
+  $("tolerance").addEventListener("input", (e) => { $("toleranceValue").textContent = e.target.value; drawPicture(); });
+  $("reset").addEventListener("click", () => {
+    psd.layers.forEach((l, i) => { Object.assign(l, l.saved); labelLayer($("layers").children[i], l); });
+    showControls(psd.layers[current]);
+    $("reset").disabled = true;
+    drawPicture();
+  });
+  $("choose").addEventListener("click", () => $("file").click());
+  $("file").addEventListener("change", () => { open($("file").files[0]); $("file").value = ""; });
+  $("sample").addEventListener("click", () => show(makeSample(), "Practice file"));
+  addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragging"); });
+  addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+  addEventListener("drop", (e) => { e.preventDefault(); document.body.classList.remove("dragging"); open(e.dataTransfer.files[0]); });
+  show(makeSample(), "Practice file");
+</script>
+</html>

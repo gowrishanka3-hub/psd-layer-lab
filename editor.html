@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layer editor</title>
+<style>
+  :root { color-scheme: light dark; --bg: #ececea; --panel: #fafaf9; --ink: #222; --soft: #63635f; --line: #d0d0cb; --pick: #dbe7fb; --accent: #1b5fc4; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1b1c; --panel: #29292b; --ink: #e6e6e3; --soft: #a3a39e; --line: #434345; --pick: #2c405f; --accent: #82b1ff; --bad: #ff9a90; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; grid-template: auto 1fr / minmax(0, 1fr) 310px; }
+  header { grid-column: 1 / -1; background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  h1 { font-size: 16px; margin: 0 10px 0 0; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  button, select, input[type=text], input[type=number] { font: inherit; color: inherit; background: none; border: 1px solid var(--soft); border-radius: 6px; padding: 4px 10px; }
+  select, input[type=text], input[type=number] { background: var(--panel); width: 100%; }
+  button { cursor: pointer; }
+  button:disabled, input:disabled, select:disabled { opacity: .45; cursor: default; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a { color: var(--accent); }
+  main { padding: 16px; min-width: 0; display: flex; flex-direction: column; }
+  #space { flex: 1; min-height: 300px; display: grid; place-items: center; overflow: hidden; }
+  #stage { position: relative; }
+  #canvas { width: 100%; display: block; touch-action: none; background: repeating-conic-gradient(#bbb 0 25%, #eee 0 50%) 0 0 / 16px 16px; box-shadow: 0 0 0 1px var(--line); }
+  #outline { position: absolute; border: 2px solid var(--accent); pointer-events: none; }
+  #status { margin: 10px 0 0; color: var(--soft); min-height: 1.5em; }
+  #status.bad { color: var(--bad); font-weight: 600; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); padding: 14px; min-width: 0; }
+  #layers { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; max-height: 42vh; min-height: 40px; overflow: auto; }
+  #layers li { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--line); position: relative; }
+  #layers li:last-child { border-bottom: 0; }
+  #layers li.on { background: var(--pick); }
+  #layers li.above { box-shadow: inset 0 3px var(--accent); }
+  #layers li.below { box-shadow: inset 0 -3px var(--accent); }
+  #layers li.inside { box-shadow: inset 0 0 0 2px var(--accent); }
+  #layers button { flex: 1; min-width: 0; border: 0; border-radius: 0; text-align: left; padding: 8px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #layers button:focus-visible { outline-offset: -2px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 18px; }
+  #props { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.4em; gap: 10px; align-items: center; border: 0; padding: 0; margin: 0; }
+  #props > :nth-child(3n) { text-align: right; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 20px; width: 300px; }
+  dialog form { display: grid; gap: 12px; }
+  @media (max-width: 760px) { body { grid-template: auto auto 1fr / minmax(0, 1fr); } aside { border-left: 0; border-top: 1px solid var(--line); } #space { min-height: 0; } }
+</style>
+
+<header>
+  <h1>Layer editor</h1>
+  <button id="add">Add images</button>
+  <button id="open">Open a PSD</button>
+  <button id="new">New canvas</button>
+  <button id="undo">Undo</button>
+  <button id="redo">Redo</button>
+  <button id="save" class="main">Save PSD</button>
+  <button id="export">Export PNG</button>
+  <input id="images" type="file" accept="image/*" multiple hidden>
+  <input id="psd" type="file" accept=".psd,.psb" hidden>
+</header>
+
+<main>
+  <div id="space"><div id="stage">
+    <canvas id="canvas" tabindex="0" aria-label="Your picture. Drag a layer to move it, or use the arrow keys."></canvas>
+    <div id="outline" hidden></div>
+  </div></div>
+  <p id="status" role="status"></p>
+</main>
+
+<aside>
+  <h2>Layers</h2>
+  <ul id="layers"></ul>
+  <div class="row">
+    <button id="up" aria-label="Move layer up">↑ Up</button>
+    <button id="down" aria-label="Move layer down">↓ Down</button>
+    <button id="copy">Duplicate</button>
+    <button id="remove">Delete</button>
+  </div>
+  <h2>Selected layer</h2>
+  <fieldset id="props">
+    <label for="name">Name</label><input id="name" type="text"><span></span>
+    <label for="blend">Blend</label><select id="blend"></select><span></span>
+    <label for="opacity">Opacity</label><input id="opacity" type="range" min="0" max="255"><output id="opacityText"></output>
+    <label for="size">Size</label><input id="size" type="range" min="1" max="200"><output id="sizeText"></output>
+  </fieldset>
+  <p id="notes" style="color: var(--soft)"></p>
+  <p style="color: var(--soft)">Your files stay in this browser. <a href="index.html">How PSD files work</a></p>
+</aside>
+
+<dialog id="newDialog"><form method="dialog">
+  <h2>New canvas</h2>
+  <label>Width <input id="newWidth" type="number" min="1" max="4000" value="1200" required></label>
+  <label>Height <input id="newHeight" type="number" min="1" max="4000" value="800" required></label>
+  <label><input id="newWhite" type="checkbox" checked> White background</label>
+  <div class="row"><button value="ok" class="main">Create</button><button value="cancel" formnovalidate>Cancel</button></div>
+</form></dialog>
+
+<script src="psd.js"></script>
+<script src="pixels.js"></script>
+<script src="blend.js"></script>
+<script src="edit.js"></script>
+<script src="write.js"></script>
+<script src="sample.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const view = $("canvas").getContext("2d");
+  let history = new History(blankCanvas(1200, 800, true));
+  let draft = null; // the document while a drag or slider is still moving
+  let selected = 0, saved = history.now, dirtyArea = null, queued = false, dragRow = -1;
+  const doc = () => draft || history.now;
+
+  function blankCanvas(width, height, white) {
+    const layers = white ? [makeLayer("Background", width, height, new Uint8ClampedArray(width * height * 4).fill(255))] : [];
+    return newDocument(width, height, layers);
+  }
+
+  function say(text, bad = false) { $("status").textContent = text; $("status").className = bad ? "bad" : ""; }
+
+  // ---- Drawing ----
+  function redraw(area) {
+    const { width, height } = doc().header;
+    if (!area) area = { left: 0, top: 0, right: width, bottom: height };
+    dirtyArea = joinAreas(dirtyArea, area);
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      const { width, height } = doc().header, canvas = $("canvas");
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        dirtyArea = { left: 0, top: 0, right: width, bottom: height };
+        fit();
+      }
+      const { left, top, right, bottom } = dirtyArea;
+      dirtyArea = null;
+      view.putImageData(new ImageData(stackLayers(doc(), { left, top, right, bottom }), right - left, bottom - top), left, top);
+      placeOutline();
+    });
+  }
+
+  function fit() {
+    const { width, height } = doc().header, narrow = innerWidth <= 760;
+    const tall = narrow ? innerHeight * 0.55 : Math.max(300, innerHeight - 170);
+    $("stage").style.width = `${Math.floor(Math.min($("space").clientWidth - 4, (tall * width) / height, width * 4))}px`;
+  }
+
+  function placeOutline() {
+    const { header, layers } = doc();
+    let box = null;
+    if (layers[selected]) for (const l of layers.slice(selected, blockEnd(layers, selected))) if (l.art) box = joinAreas(box, l);
+    $("outline").hidden = !box;
+    if (!box) return;
+    const share = (n, all) => `${(n / all) * 100}%`;
+    Object.assign($("outline").style, { left: share(box.left, header.width), top: share(box.top, header.height),
+      width: share(box.right - box.left, header.width), height: share(box.bottom - box.top, header.height) });
+  }
+
+  // ---- Changing the document ----
+  // Shows a change without adding it to the undo history yet.
+  function preview(next, index = selected) {
+    const area = joinAreas(layerArea(doc(), index), layerArea(next, index));
+    draft = next;
+    if (area) redraw(area); else placeOutline();
+  }
+  function keep() {
+    if (!draft) return;
+    history.add(draft);
+    draft = null;
+    showPanel();
+  }
+  function apply(next, index = selected) {
+    draft = null;
+    history.add(next);
+    selected = index;
+    showPanel();
+    redraw();
+  }
+  function travel(direction) {
+    draft = null;
+    history[direction]();
+    selected = Math.min(selected, history.now.layers.length - 1);
+    if (selected < 0) selected = 0;
+    showPanel();
+    redraw();
+  }
+
+  // ---- The panel ----
+  const percent = (n) => `${Math.round(n / 2.55)}%`;
+  function select(index) { selected = index; showPanel(); placeOutline(); }
+
+  function showPanel() {
+    const { layers } = doc(), layer = layers[selected];
+    $("layers").replaceChildren(...layers.map((l, i) => {
+      const row = document.createElement("li"), eye = document.createElement("input"), name = document.createElement("button");
+      eye.type = "checkbox";
+      eye.checked = l.visible;
+      eye.title = "Visible";
+      eye.setAttribute("aria-label", `Show ${l.name}`);
+      eye.addEventListener("change", () => apply(setLayer(doc(), i, { visible: eye.checked })));
+      name.textContent = (l.kind === "folder" ? "▾ " : l.clipped ? "↳ " : "") + l.name;
+      name.style.paddingLeft = `${Math.min(l.depth, 8) * 16 + 2}px`;
+      name.setAttribute("aria-pressed", i === selected);
+      name.addEventListener("click", () => { select(i); $("layers").children[i].querySelector("button").focus(); });
+      row.className = i === selected ? "on" : "";
+      row.draggable = true;
+      row.addEventListener("dragstart", (e) => { dragRow = i; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", l.name); });
+      row.addEventListener("dragend", () => { dragRow = -1; clearMarks(); });
+      row.addEventListener("dragover", (e) => {
+        if (dragRow < 0) return;
+        e.preventDefault();
+        clearMarks();
+        row.classList.add(dropPlace(e, row, l));
+      });
+      row.addEventListener("drop", (e) => {
+        if (dragRow < 0) return;
+        e.preventDefault();
+        const result = reorderLayer(doc(), dragRow, i, dropPlace(e, row, l));
+        dragRow = -1;
+        if (result.doc !== doc()) apply(result.doc, result.index); else clearMarks();
+      });
+      row.append(eye, name);
+      return row;
+    }));
+
+    $("props").disabled = !layer;
+    for (const id of ["copy", "remove"]) $(id).disabled = !layer;
+    $("up").disabled = !layer || stepLayer(doc(), selected, true).doc === doc();
+    $("down").disabled = !layer || stepLayer(doc(), selected, false).doc === doc();
+    $("undo").disabled = !history.past.length;
+    $("redo").disabled = !history.future.length;
+    $("name").value = layer?.name ?? "";
+    const modes = [...(layer?.kind === "folder" ? ["pass"] : []), ...Object.keys(BLEND)];
+    if (layer && !modes.includes(layer.blend)) modes.push(layer.blend);
+    $("blend").replaceChildren(...modes.map((k) => new Option(BLEND_MODES[k] || k, k)));
+    if (layer) $("blend").value = layer.blend;
+    $("opacity").value = layer?.opacity ?? 255;
+    $("opacityText").textContent = layer ? percent(layer.opacity) : "";
+    const size = layer?.art ? Math.round((layer.art.width / (layer.original || layer.art).width) * 100) : 100;
+    $("size").disabled = !layer?.art || !!layer.maskArt;
+    $("size").value = size;
+    $("sizeText").textContent = layer?.art ? `${size}%` : "";
+    showNotes(layers, layer);
+  }
+  const clearMarks = () => { for (const row of $("layers").children) row.classList.remove("above", "below", "inside"); };
+  function dropPlace(e, row, layer) {
+    const box = row.getBoundingClientRect(), part = (e.clientY - box.top) / box.height;
+    if (layer.kind === "folder" && part > 0.25 && part < 0.75) return "inside";
+    return part < 0.5 ? "above" : "below";
+  }
+
+  function showNotes(layers, layer) {
+    const notes = [];
+    if (layer?.maskArt) notes.push("Layers with a mask can't be resized yet.");
+    const missing = new Set(layers.flatMap((l) => [...(l.notDrawn || [])]));
+    for (const l of layers) if (l.problem) notes.push(`"${l.name}" couldn't be read.`);
+    if (missing.size) notes.push(`This file uses features that aren't drawn: ${[...missing].join(", ")}.`);
+    if (layers.some((l) => l.kind !== "folder" && !BLEND[l.blend])) notes.push("Some layers use a blend mode that is drawn as Normal.");
+    $("notes").textContent = notes.join(" ");
+  }
+
+  $("name").addEventListener("change", (e) => apply(setLayer(doc(), selected, { name: e.target.value.trim() || "Layer" })));
+  $("blend").addEventListener("change", (e) => apply(setLayer(doc(), selected, { blend: e.target.value })));
+  $("opacity").addEventListener("input", (e) => {
+    $("opacityText").textContent = percent(e.target.value);
+    preview(setLayer(doc(), selected, { opacity: +e.target.value }));
+  });
+  $("size").addEventListener("input", (e) => {
+    $("sizeText").textContent = `${e.target.value}%`;
+    preview(resize(doc(), selected, e.target.value / 100));
+  });
+  for (const id of ["opacity", "size"]) $(id).addEventListener("change", keep);
+  $("up").addEventListener("click", () => { const r = stepLayer(doc(), selected, true); apply(r.doc, r.index); });
+  $("down").addEventListener("click", () => { const r = stepLayer(doc(), selected, false); apply(r.doc, r.index); });
+  $("copy").addEventListener("click", () => apply(duplicateLayer(doc(), selected)));
+  $("remove").addEventListener("click", removeSelected);
+  $("undo").addEventListener("click", () => travel("undo"));
+  $("redo").addEventListener("click", () => travel("redo"));
+
+  function removeSelected() {
+    if (!doc().layers[selected]) return;
+    const next = removeLayer(doc(), selected);
+    apply(next, Math.max(0, Math.min(selected, next.layers.length - 1)));
+  }
+
+  // ---- Resizing: always from the original pixels, so quality isn't lost twice ----
+  function toCanvas({ width, height, rgba }) {
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    c.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
+    return c;
+  }
+  const originals = new WeakMap();
+  function scaled(original, width, height) {
+    if (width === original.width && height === original.height) return original;
+    if (!originals.has(original)) originals.set(original, toCanvas(original));
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(originals.get(original), 0, 0, width, height);
+    return { width, height, rgba: ctx.getImageData(0, 0, width, height).data };
+  }
+  function resize(d, index, scale) {
+    const l = d.layers[index], original = l.original || l.art;
+    scale = Math.min(scale, Math.sqrt(16e6 / (original.width * original.height)));
+    const width = Math.max(1, Math.round(original.width * scale)), height = Math.max(1, Math.round(original.height * scale));
+    const left = Math.round((l.left + l.right - width) / 2), top = Math.round((l.top + l.bottom - height) / 2);
+    return setLayer(d, index, { original, art: scaled(original, width, height), left, top, right: left + width, bottom: top + height });
+  }
+
+  // ---- Moving on the canvas ----
+  let drag = null;
+  function point(e) {
+    const box = $("canvas").getBoundingClientRect(), { width, height } = doc().header;
+    return [Math.floor(((e.clientX - box.left) / box.width) * width), Math.floor(((e.clientY - box.top) / box.height) * height)];
+  }
+  $("canvas").addEventListener("pointerdown", (e) => {
+    if (e.button || drag) return;
+    keep();
+    const [x, y] = point(e), hit = layerAt(doc(), x, y);
+    if (hit < 0) return;
+    const { header, layers } = doc();
+    const already = layers[selected] && hit >= selected && hit < blockEnd(layers, selected);
+    if (!already) {
+      select(hit);
+      // The first click on a full-size background only selects it, so it isn't nudged by accident.
+      const l = layers[hit];
+      if (l.left <= 0 && l.top <= 0 && l.right >= header.width && l.bottom >= header.height) return;
+    }
+    drag = { id: e.pointerId, x, y, from: doc(), clientX: e.clientX, clientY: e.clientY, moving: false };
+    $("canvas").setPointerCapture(e.pointerId);
+  });
+  $("canvas").addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moving && Math.hypot(e.clientX - drag.clientX, e.clientY - drag.clientY) < 3) return;
+    drag.moving = true;
+    const [x, y] = point(e);
+    preview(moveLayer(drag.from, selected, x - drag.x, y - drag.y));
+  });
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    if (e.type === "pointercancel") { draft = null; redraw(); } else keep();
+  }
+  $("canvas").addEventListener("pointerup", endDrag);
+  $("canvas").addEventListener("pointercancel", endDrag);
+
+  addEventListener("keydown", (e) => {
+    if ($("newDialog").open || drag) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (document.activeElement.id === "name") document.activeElement.blur(); // finishes a rename first
+      if (!e.repeat) savePsd();
+      return;
+    }
+    const typing = e.target.matches("input[type=text], input[type=number]");
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); travel(e.shiftKey ? "redo" : "undo"); return; }
+    if (typing || e.target.matches("input, select") || !doc().layers[selected]) return;
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!step || e.target !== $("canvas")) return;
+    e.preventDefault();
+    const far = e.shiftKey ? 10 : 1;
+    preview(moveLayer(doc(), selected, step[0] * far, step[1] * far));
+    keep();
+  });
+
+  // ---- Opening, adding and exporting ----
+  async function addImages(files) {
+    let next = doc(), added = 0, failed = [];
+    for (const file of files) {
+      let bitmap;
+      try { bitmap = await createImageBitmap(file); } catch { failed.push(file.name); continue; }
+      const shrink = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height)); // keep huge photos manageable
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(bitmap.width * shrink));
+      c.height = Math.max(1, Math.round(bitmap.height * shrink));
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bitmap, 0, 0, c.width, c.height);
+      bitmap.close();
+      const { width: W, height: H } = next.header, offset = added * 24;
+      const layer = makeLayer(file.name.replace(/\.[^.]+$/, "") || "Image", c.width, c.height, ctx.getImageData(0, 0, c.width, c.height).data,
+        Math.round((W - c.width) / 2) + offset, Math.round((H - c.height) / 2) + offset);
+      let at = Math.min(selected, next.layers.length);
+      while (at > 0 && next.layers[at - 1].clipped && next.layers[at - 1].depth === next.layers[at]?.depth) at--; // stay above clipped layers
+      next = addLayer(next, layer, at);
+      const fitted = Math.min(1, (W * 0.8) / c.width, (H * 0.8) / c.height);
+      if (fitted < 1) next = resize(next, at, fitted);
+      selected = at;
+      added++;
+    }
+    if (added) apply(next, selected);
+    if (failed.length) say(`Couldn't read ${failed.join(", ")}. Try a PNG or JPEG.`, true);
+    else if (added) say(added === 1 ? "Added. Drag it to move it, or use Size to resize it." : `Added ${added} images.`);
+  }
+
+  async function openPsd(bytes, name) {
+    say("Opening…");
+    try {
+      const psd = readPsd(bytes);
+      if (!psd.layers.length) throw new PsdError("This PSD is flattened, so it has no layers to edit.");
+      await loadPixels(bytes, psd);
+      apply(newDocument(psd.header.width, psd.header.height, psd.layers, name), 0);
+      saved = history.now;
+      say(`Opened ${name}.`);
+    } catch (e) {
+      if (!(e instanceof PsdError)) console.error(e);
+      say(e instanceof PsdError ? e.message : "Something went wrong opening this file.", true);
+    }
+  }
+
+  async function take(files) {
+    files = [...files];
+    const psd = files.find((f) => /\.ps[db]$/i.test(f.name));
+    if (psd) await openPsd(new Uint8Array(await psd.arrayBuffer()), psd.name.replace(/\.[^.]+$/, ""));
+    else if (files.length) await addImages(files);
+  }
+
+  function download(blob, name) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }
+
+  $("export").addEventListener("click", () => {
+    keep();
+    const { header, name } = doc();
+    toCanvas({ ...header, rgba: stackLayers(doc()) }).toBlob((blob) => {
+      if (!blob) return say("The picture couldn't be exported.", true);
+      download(blob, `${name}.png`);
+      say(`Exported ${name}.png (${header.width} × ${header.height}). A PNG is one flat picture, so use Save PSD to keep your layers.`);
+    }, "image/png");
+  });
+
+  async function savePsd() {
+    keep();
+    const now = doc();
+    say("Saving…");
+    await new Promise((done) => setTimeout(done, 30)); // lets the message appear first
+    try {
+      download(new Blob([writePsd(now)], { type: "image/vnd.adobe.photoshop" }), `${now.name}.psd`);
+    } catch (e) {
+      if (!(e instanceof PsdError)) console.error(e);
+      return say(e instanceof PsdError ? e.message : "This picture couldn't be saved. It may be too big.", true);
+    }
+    saved = now;
+    const lost = lostWhenSaved(now);
+    say(`Saved ${now.name}.psd with its layers.` + (lost.length ? ` Not included: ${lost.join(", ")}. Keep your original file too.` : ""));
+  }
+  $("save").addEventListener("click", savePsd);
+
+  $("add").addEventListener("click", () => $("images").click());
+  $("open").addEventListener("click", () => $("psd").click());
+  for (const id of ["images", "psd"]) $(id).addEventListener("change", async (e) => { const files = [...e.target.files]; e.target.value = ""; await take(files); });
+  $("new").addEventListener("click", () => { $("newDialog").returnValue = ""; $("newDialog").showModal(); });
+  $("newDialog").addEventListener("close", () => {
+    if ($("newDialog").returnValue !== "ok") return;
+    apply(blankCanvas(+$("newWidth").value, +$("newHeight").value, $("newWhite").checked), 0);
+    say("New canvas. Undo brings the last one back.");
+  });
+  addEventListener("dragover", (e) => { if (dragRow < 0) e.preventDefault(); });
+  addEventListener("drop", (e) => { if (dragRow < 0) { e.preventDefault(); take(e.dataTransfer.files); } });
+  addEventListener("resize", fit);
+  addEventListener("beforeunload", (e) => { if (doc() !== saved) e.preventDefault(); });
+
+  const practice = document.createElement("button");
+  practice.textContent = "try the practice file";
+  practice.addEventListener("click", () => openPsd(makeSample(), "Practice"));
+  say("");
+  $("status").append("Add images or drop them here to start, or ", practice, ".");
+  showPanel();
+  redraw();
+</script>
+</html>
