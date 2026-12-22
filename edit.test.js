@@ -94,6 +94,27 @@ const tree = () => E.newDocument(10, 10, [item("A"), item("F", 0, "folder"), ite
     assert.equal(E.layerArea(E.moveLayer(sample, 0, 900, 0), 0), null);
   });
 
+  const one = (rgb, adjust) => [...E.adjustColors({ width: 1, height: 1, rgba: Uint8ClampedArray.from([...rgb, 99]) }, { ...E.NO_CHANGE, ...adjust }).rgba];
+  await test("color adjustments", () => {
+    const orange = [200, 120, 40];
+    assert.deepEqual(one(orange, {}), [...orange, 99]);
+    assert.deepEqual(one(orange, { brightness: 100 }), [255, 248, 168, 99]); // up by 127.5
+    assert.deepEqual(one(orange, { brightness: -100 }), [72, 0, 0, 99]);
+    assert.deepEqual(one(orange, { contrast: -100 }), [128, 128, 128, 99]); // all middle gray
+    assert.deepEqual(one([127, 128, 250], { contrast: 100 }), [122, 132, 255, 99]);
+    const gray = Math.round(0.213 * 200 + 0.715 * 120 + 0.072 * 40);
+    assert.deepEqual(one(orange, { saturation: -100 }), [gray, gray, gray, 99]);
+    assert.deepEqual(one([90, 90, 90], { saturation: 100 }), [90, 90, 90, 99]); // gray has no color to boost
+  });
+
+  await test("adjustments don't pile up", () => {
+    const i = find(sample, "Sun"), first = E.adjustLayer(sample, i, { brightness: 90, contrast: 100 });
+    const second = E.adjustLayer(first, i, { brightness: 10, contrast: 0 });
+    assert.deepEqual(second.layers[i].art.rgba, E.adjustLayer(sample, i, { brightness: 10 }).layers[i].art.rgba);
+    assert.equal(E.adjustLayer(first, i, E.NO_CHANGE).layers[i].art, sample.layers[i].art); // the very same pixels
+    assert.notDeepEqual(first.layers[i].art.rgba, sample.layers[i].art.rgba);
+  });
+
   await test("undo and redo", () => {
     const h = new E.History(1, 3);
     [2, 3, 4, 5].forEach((d) => h.add(d));

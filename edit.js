@@ -116,6 +116,43 @@ function layerAt({ layers }, x, y) {
   return -1;
 }
 
+// ---- Color adjustments ----
+// Each goes from -100 to 100, and 0 means no change.
+const NO_CHANGE = { brightness: 0, contrast: 0, saturation: 0 };
+
+function adjustColors(art, { brightness, contrast, saturation }) {
+  // Brightness and contrast treat every channel alike, so the answer for each
+  // of the 256 possible values is worked out once and then looked up.
+  const slope = contrast < 0 ? 1 + contrast / 100 : 1 / (1 - (contrast / 100) * 0.9); // 0 to 10
+  const table = Float32Array.from({ length: 256 }, (_, v) =>
+    Math.min(255, Math.max(0, (v - 127.5) * slope + 127.5 + brightness * 1.275)));
+  // Saturation moves a color away from (or toward) its own gray. Green counts
+  // most toward that gray because our eyes are most sensitive to it.
+  const color = 1 + saturation / 100; // 0 is gray, 2 is vivid
+  const from = art.rgba, rgba = new Uint8ClampedArray(from.length);
+  for (let i = 0; i < from.length; i += 4) {
+    const r = table[from[i]], g = table[from[i + 1]], b = table[from[i + 2]];
+    const gray = 0.213 * r + 0.715 * g + 0.072 * b;
+    rgba[i] = gray + (r - gray) * color;
+    rgba[i + 1] = gray + (g - gray) * color;
+    rgba[i + 2] = gray + (b - gray) * color;
+    rgba[i + 3] = from[i + 3];
+  }
+  return { width: art.width, height: art.height, rgba };
+}
+
+// "plain" keeps the layer's unadjusted pixels, so adjustments never pile up
+// and can always be undone by setting them back to 0.
+function setPixels(layer, plain, adjust = layer.adjust || NO_CHANGE) {
+  const changed = Object.values(adjust).some((v) => v !== 0);
+  return { ...layer, plain, adjust, art: changed ? adjustColors(plain, adjust) : plain };
+}
+
+function adjustLayer(doc, index, props) {
+  const layer = doc.layers[index], adjust = { ...NO_CHANGE, ...layer.adjust, ...props };
+  return { ...doc, layers: doc.layers.map((l, i) => (i === index ? setPixels(l, l.plain || l.art, adjust) : l)) };
+}
+
 // Remembers past documents. They share their pixels, so this stays small.
 class History {
   constructor(doc, limit = 60) { this.past = []; this.future = []; this.now = doc; this.limit = limit; }
@@ -130,4 +167,4 @@ class History {
 }
 
 if (typeof module !== "undefined")
-  module.exports = { newDocument, makeLayer, setLayer, moveLayer, removeLayer, addLayer, duplicateLayer, reorderLayer, stepLayer, layerArea, joinAreas, layerAt, History };
+  module.exports = { newDocument, makeLayer, setLayer, moveLayer, removeLayer, addLayer, duplicateLayer, reorderLayer, stepLayer, layerArea, joinAreas, layerAt, NO_CHANGE, adjustColors, setPixels, adjustLayer, History };

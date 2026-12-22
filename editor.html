@@ -37,8 +37,8 @@
   #layers button { flex: 1; min-width: 0; border: 0; border-radius: 0; text-align: left; padding: 8px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #layers button:focus-visible { outline-offset: -2px; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 18px; }
-  #props { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.4em; gap: 10px; align-items: center; border: 0; padding: 0; margin: 0; }
-  #props > :nth-child(3n) { text-align: right; }
+  #props, #colors { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.4em; gap: 10px; align-items: center; border: 0; padding: 0; margin: 0; }
+  #props > :nth-child(3n), #colors > :nth-child(3n) { text-align: right; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 20px; width: 300px; }
   dialog form { display: grid; gap: 12px; }
@@ -82,6 +82,13 @@
     <label for="opacity">Opacity</label><input id="opacity" type="range" min="0" max="255"><output id="opacityText"></output>
     <label for="size">Size</label><input id="size" type="range" min="1" max="200"><output id="sizeText"></output>
   </fieldset>
+  <h2 style="margin-top: 20px">Colors</h2>
+  <fieldset id="colors">
+    <label for="brightness">Brightness</label><input id="brightness" type="range" min="-100" max="100"><output id="brightnessText"></output>
+    <label for="contrast">Contrast</label><input id="contrast" type="range" min="-100" max="100"><output id="contrastText"></output>
+    <label for="saturation">Saturation</label><input id="saturation" type="range" min="-100" max="100"><output id="saturationText"></output>
+  </fieldset>
+  <div class="row"><button id="plain">Reset colors</button></div>
   <p id="notes" style="color: var(--soft)"></p>
   <p style="color: var(--soft)">Your files stay in this browser. <a href="index.html">How PSD files work</a></p>
 </aside>
@@ -185,6 +192,7 @@
   }
 
   // ---- The panel ----
+  const COLORS = Object.keys(NO_CHANGE), signed = (n) => (n > 0 ? `+${n}` : String(n));
   const percent = (n) => `${Math.round(n / 2.55)}%`;
   function select(index) { selected = index; showPanel(); placeOutline(); }
 
@@ -239,6 +247,12 @@
     $("size").disabled = !layer?.art || !!layer.maskArt;
     $("size").value = size;
     $("sizeText").textContent = layer?.art ? `${size}%` : "";
+    $("colors").disabled = !layer?.art;
+    for (const id of COLORS) {
+      $(id).value = layer?.adjust?.[id] ?? 0;
+      $(`${id}Text`).textContent = layer?.art ? signed(+$(id).value) : "";
+    }
+    $("plain").disabled = !layer?.adjust || COLORS.every((id) => layer.adjust[id] === 0);
     showNotes(layers, layer);
   }
   const clearMarks = () => { for (const row of $("layers").children) row.classList.remove("above", "below", "inside"); };
@@ -268,7 +282,13 @@
     $("sizeText").textContent = `${e.target.value}%`;
     preview(resize(doc(), selected, e.target.value / 100));
   });
-  for (const id of ["opacity", "size"]) $(id).addEventListener("change", keep);
+  for (const id of COLORS)
+    $(id).addEventListener("input", (e) => {
+      $(`${id}Text`).textContent = signed(+e.target.value);
+      preview(adjustLayer(doc(), selected, { [id]: +e.target.value }));
+    });
+  $("plain").addEventListener("click", () => apply(adjustLayer(doc(), selected, NO_CHANGE)));
+  for (const id of ["opacity", "size", ...COLORS]) $(id).addEventListener("change", keep);
   $("up").addEventListener("click", () => { const r = stepLayer(doc(), selected, true); apply(r.doc, r.index); });
   $("down").addEventListener("click", () => { const r = stepLayer(doc(), selected, false); apply(r.doc, r.index); });
   $("copy").addEventListener("click", () => apply(duplicateLayer(doc(), selected)));
@@ -303,11 +323,11 @@
     return { width, height, rgba: ctx.getImageData(0, 0, width, height).data };
   }
   function resize(d, index, scale) {
-    const l = d.layers[index], original = l.original || l.art;
+    const l = d.layers[index], original = l.original || l.plain || l.art;
     scale = Math.min(scale, Math.sqrt(16e6 / (original.width * original.height)));
     const width = Math.max(1, Math.round(original.width * scale)), height = Math.max(1, Math.round(original.height * scale));
     const left = Math.round((l.left + l.right - width) / 2), top = Math.round((l.top + l.bottom - height) / 2);
-    return setLayer(d, index, { original, art: scaled(original, width, height), left, top, right: left + width, bottom: top + height });
+    return setLayer(d, index, { ...setPixels(l, scaled(original, width, height)), original, left, top, right: left + width, bottom: top + height });
   }
 
   // ---- Moving on the canvas ----

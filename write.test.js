@@ -55,6 +55,12 @@ async function roundTrip(doc) {
     await roundTrip(doc);
   });
 
+  await test("adjusted colors are saved as you see them", async () => {
+    const doc = E.adjustLayer(sample, 1, { brightness: 25, contrast: -30, saturation: 60 });
+    assert.notDeepEqual(stackLayers(doc), stackLayers(sample));
+    await roundTrip(doc);
+  });
+
   await test("folders inside folders, empty folders and folder masks survive", async () => {
     const folder = (name, depth, props) => ({ ...E.makeLayer(name, 0, 0, null), kind: "folder", blend: "pass", art: null, depth, ...props });
     const leaf = (name, depth, props) => ({ ...E.makeLayer(name, 6, 5, noise(30), 3, 2), depth, ...props });
