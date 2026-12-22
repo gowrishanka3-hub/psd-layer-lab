@@ -10,7 +10,7 @@ Open `index.html` in a browser. A practice file loads by itself.
 
 `editor.html` is a simple layered image editor built on the same engine. Add
 images, open a PSD, move, resize, rotate, reorder, blend, adjust colors, crop,
-undo, save as a layered PSD, and export a PNG. PSDs are saved as 8-bit RGB, with color
+paint, erase, undo, save as a layered PSD, and export a PNG. PSDs are saved as 8-bit RGB, with color
 adjustments baked into the pixels. Layer effects, adjustment layers,
 vector masks and switched-off masks are left out, and the editor says so.
 
@@ -31,8 +31,9 @@ vector masks and switched-off masks are left out, and the editor says so.
 - `sample.js`: builds the practice file
 - `index.html`: the page
 - `editor.html`, `edit.js`: the layer editor and its operations
+- `paint.js`: the brush and eraser
 - `write.js`: saves a layered PSD
-- `test.js`, `edit.test.js`, `write.test.js`: the checks; run each with `node`
+- `test.js`, `edit.test.js`, `write.test.js`, `paint.test.js`: the checks; run each with `node`
 
 ## Not supported yet
 

@@ -191,14 +191,21 @@ function adjustLayer(doc, index, props) {
   return { ...doc, layers: doc.layers.map((l, i) => (i === index ? setPixels(l, l.plain || l.art, adjust) : l)) };
 }
 
-// Remembers past documents. They share their pixels, so this stays small.
+// Remembers past documents. They share the pixels that didn't change, but a
+// brush stroke makes new ones, so the oldest steps go once they use too much memory.
 class History {
-  constructor(doc, limit = 60) { this.past = []; this.future = []; this.now = doc; this.limit = limit; }
+  constructor(doc, limit = 60, maxBytes = 600e6) { this.past = []; this.future = []; this.now = doc; this.limit = limit; this.maxBytes = maxBytes; }
   add(doc) {
     this.past.push(this.now);
-    if (this.past.length > this.limit) this.past.shift();
     this.future = [];
     this.now = doc;
+    while (this.past.length > this.limit || (this.past.length > 1 && this.bytes() > this.maxBytes)) this.past.shift();
+  }
+  bytes() {
+    const pixels = new Set();
+    for (const { layers } of [...this.past, this.now])
+      for (const l of layers) for (const art of [l.art, l.plain, l.original]) if (art?.rgba) pixels.add(art.rgba);
+    return [...pixels].reduce((sum, p) => sum + p.length, 0);
   }
   undo() { if (this.past.length) { this.future.push(this.now); this.now = this.past.pop(); } }
   redo() { if (this.future.length) { this.past.push(this.now); this.now = this.future.pop(); } }

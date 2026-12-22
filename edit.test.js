@@ -148,12 +148,21 @@ const tree = () => E.newDocument(10, 10, [item("A"), item("F", 0, "folder"), ite
   });
 
   await test("undo and redo", () => {
-    const h = new E.History(1, 3);
-    [2, 3, 4, 5].forEach((d) => h.add(d));
+    const step = (n) => ({ n, layers: [] }), h = new E.History(step(1), 3);
+    [2, 3, 4, 5].map(step).forEach((d) => h.add(d));
     for (let i = 0; i < 9; i++) h.undo();
-    assert.equal(h.now, 2); // only the last three are kept
-    h.redo(); assert.equal(h.now, 3);
-    h.add(9); h.redo(); assert.equal(h.now, 9); // a new edit clears redo
+    assert.equal(h.now.n, 2); // only the last three are kept
+    h.redo(); assert.equal(h.now.n, 3);
+    h.add(step(9)); h.redo(); assert.equal(h.now.n, 9); // a new edit clears redo
+  });
+
+  await test("undo drops old steps that use too much memory", () => {
+    const step = () => E.newDocument(10, 10, [E.makeLayer("a", 10, 10, new Uint8ClampedArray(400))]);
+    const h = new E.History(step(), 60, 2000);
+    for (let i = 0; i < 20; i++) h.add(step());
+    assert.equal(h.past.length, 4); // five pictures of 400 bytes
+    for (let i = 0; i < 20; i++) h.add(E.moveLayer(h.now, 0, 1, 0));
+    assert.equal(h.past.length, 24); // moving shares pixels, so it's free
   });
 
   console.log(`${passed} tests passed`);

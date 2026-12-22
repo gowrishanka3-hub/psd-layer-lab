@@ -23,8 +23,21 @@
   #space { flex: 1; min-height: 300px; display: grid; place-items: center; overflow: hidden; }
   #stage { position: relative; }
   #canvas { width: 100%; display: block; touch-action: none; background: repeating-conic-gradient(#bbb 0 25%, #eee 0 50%) 0 0 / 16px 16px; box-shadow: 0 0 0 1px var(--line); }
+  #canvas:focus-visible { outline-offset: 0; }
   #outline { position: absolute; border: 2px solid var(--accent); pointer-events: none; }
   #tools { display: contents; }
+  .group { display: inline-flex; }
+  .group button { border-radius: 0; margin-left: -1px; }
+  .group button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .group button:last-child { border-radius: 0 6px 6px 0; }
+  .group button[aria-pressed=true] { background: var(--pick); font-weight: 600; }
+  .group button:focus-visible { position: relative; }
+  #brushTools { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 12px; }
+  #brushTools label { display: flex; align-items: center; gap: 6px; }
+  #brushTools input[type=range] { width: 110px; }
+  #brushTools output { min-width: 3em; }
+  #color { width: 40px; height: 28px; padding: 0; border: 1px solid var(--soft); border-radius: 6px; background: none; }
+  #ring { position: absolute; border: 1px solid #fff; outline: 1px solid #000; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
   #cropTools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   #cropTools input { width: 5em; }
   #crop { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: crosshair; }
@@ -57,6 +70,11 @@
   <button id="add">Add images</button>
   <button id="open">Open a PSD</button>
   <button id="new">New canvas</button>
+  <span class="group" role="group" aria-label="Tool">
+    <button id="tool-move" title="Move (V)">Move</button>
+    <button id="tool-brush" title="Brush (B)">Brush</button>
+    <button id="tool-eraser" title="Eraser (E)">Eraser</button>
+  </span>
   <button id="cropStart">Crop</button>
   <button id="undo">Undo</button>
   <button id="redo">Redo</button>
@@ -76,9 +94,16 @@
 </header>
 
 <main>
+  <div id="brushTools" hidden>
+    <label id="colorLabel">Color <input id="color" type="color" value="#e0483e"></label>
+    <label>Size <input id="brushSize" type="range" min="1" max="300" value="30"><output id="brushSizeText"></output></label>
+    <label>Softness <input id="softness" type="range" min="0" max="100" value="20"><output id="softnessText"></output></label>
+    <label>Strength <input id="strength" type="range" min="1" max="100" value="100"><output id="strengthText"></output></label>
+  </div>
   <div id="space"><div id="stage">
-    <canvas id="canvas" tabindex="0" aria-label="Your picture. Drag a layer to move it, or use the arrow keys."></canvas>
+    <canvas id="canvas" tabindex="0" aria-label="Your picture. Drag to move a layer or paint, depending on the tool. The arrow keys move the selected layer."></canvas>
     <div id="outline" hidden></div>
+    <div id="ring" hidden></div>
     <div id="crop" hidden><div id="cropBox"></div></div>
   </div></div>
   <p id="status" role="status"></p>
@@ -88,6 +113,7 @@
   <h2>Layers</h2>
   <ul id="layers"></ul>
   <div class="row">
+    <button id="blank">New layer</button>
     <button id="up" aria-label="Move layer up">↑ Up</button>
     <button id="down" aria-label="Move layer down">↓ Down</button>
     <button id="copy">Duplicate</button>
@@ -125,6 +151,7 @@
 <script src="pixels.js"></script>
 <script src="blend.js"></script>
 <script src="edit.js"></script>
+<script src="paint.js"></script>
 <script src="write.js"></script>
 <script src="sample.js"></script>
 <script>
@@ -167,7 +194,8 @@
 
   function fit() {
     const { width, height } = doc().header, narrow = innerWidth <= 760;
-    const tall = narrow ? innerHeight * 0.55 : Math.max(300, innerHeight - 170);
+    const bar = $("brushTools").hidden ? 0 : $("brushTools").offsetHeight + 12;
+    const tall = narrow ? innerHeight * 0.55 : Math.max(300, innerHeight - 170 - bar);
     $("stage").style.width = `${Math.floor(Math.min($("space").clientWidth - 4, (tall * width) / height, width * 4))}px`;
   }
 
@@ -370,6 +398,80 @@
     apply(reshape(doc(), selected, { angle }));
   }
 
+  // ---- Brush and eraser ----
+  let tool = "move", stroke = null;
+  function setTool(name) {
+    tool = name;
+    for (const t of ["move", "brush", "eraser"]) $(`tool-${t}`).setAttribute("aria-pressed", t === name);
+    $("brushTools").hidden = name === "move";
+    $("colorLabel").hidden = name !== "brush";
+    $("canvas").style.cursor = name === "move" ? "" : "crosshair";
+    $("ring").hidden = true;
+    fit();
+  }
+  function showBrush() {
+    $("brushSizeText").textContent = `${$("brushSize").value} px`;
+    for (const id of ["softness", "strength"]) $(`${id}Text`).textContent = `${$(id).value}%`;
+  }
+  function showRing(e) {
+    const inside = $("canvas").getBoundingClientRect(), scale = inside.width / doc().header.width;
+    $("ring").hidden = tool === "move" || (e.pointerType === "touch" && !stroke);
+    Object.assign($("ring").style, { left: `${e.clientX - inside.left}px`, top: `${e.clientY - inside.top}px` });
+    $("ring").style.width = $("ring").style.height = `${Math.max(3, $("brushSize").value * scale)}px`;
+  }
+  // The layer that will be painted on, or a message saying why it can't be.
+  function whyNotPaint() {
+    const { layers } = doc(), layer = layers[selected];
+    if (!layer) return "Add a new layer to paint on first.";
+    if (layer.kind === "folder") return "You can't paint on a folder. Select a layer, or add a new one.";
+    if (layer.problem) return "This layer couldn't be read, so you can't paint on it.";
+    for (let i = selected, depth = Infinity; i >= 0; i--) { // the layer, then the folders around it
+      if (layers[i].depth >= depth) continue;
+      depth = layers[i].depth;
+      if (!layers[i].visible) return `"${layers[i].name}" is hidden. Show it before painting.`;
+    }
+    return "";
+  }
+  function startStroke(e) {
+    const problem = whyNotPaint();
+    if (problem) return say(problem, true);
+    say("");
+    const color = [1, 3, 5].map((i) => parseInt($("color").value.slice(i, i + 2), 16));
+    stroke = new Stroke(doc(), selected, { color, size: +$("brushSize").value, softness: $("softness").value / 100, opacity: $("strength").value / 100, erase: tool === "eraser" });
+    stroke.pointer = e.pointerId;
+    $("canvas").setPointerCapture(e.pointerId);
+    if (stroke.doc) draft = stroke.doc;
+    continueStroke(e);
+  }
+  function continueStroke(e) {
+    const events = e.getCoalescedEvents?.() ?? []; // every point since the last frame
+    for (const point of events.length ? events : [e]) {
+      const area = stroke.to(...cropPoint(point));
+      if (area) redraw(area);
+    }
+  }
+  function endStroke(cancelled) {
+    const next = stroke.finish(), changed = !cancelled && next !== history.now;
+    stroke = draft = null;
+    if (changed) { draft = next; keep(); placeOutline(); } else redraw();
+  }
+  for (const t of ["move", "brush", "eraser"]) $(`tool-${t}`).addEventListener("click", () => setTool(t));
+  for (const id of ["brushSize", "softness", "strength"]) $(id).addEventListener("input", showBrush);
+  $("canvas").addEventListener("pointerleave", () => { if (!stroke) $("ring").hidden = true; });
+
+  // Where a new layer goes: above the selected one and anything clipped to it.
+  function placeAbove({ layers }, index) {
+    let at = Math.min(index, layers.length);
+    while (at > 0 && layers[at - 1].clipped && layers[at - 1].depth === layers[at]?.depth) at--;
+    return at;
+  }
+  $("blank").addEventListener("click", () => {
+    const names = new Set(doc().layers.map((l) => l.name)), at = placeAbove(doc(), selected);
+    let n = 1;
+    while (names.has(`Layer ${n}`)) n++;
+    apply(addLayer(doc(), { ...makeLayer(`Layer ${n}`, 0, 0, null), art: null }, at), at);
+  });
+
   // ---- Cropping ----
   let crop = null, cropDrag = null; // crop is the box being chosen, in picture pixels
   const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
@@ -380,6 +482,7 @@
     $("tools").hidden = true;
     $("cropTools").hidden = $("crop").hidden = false;
     $("outline").style.visibility = "hidden";
+    $("brushTools").hidden = $("ring").hidden = true;
     document.querySelector("aside").inert = true;
     showCrop();
     say("Drag on the picture to choose what to keep. Drag an edge or corner to adjust it.");
@@ -392,6 +495,7 @@
     $("cropTools").hidden = $("crop").hidden = true;
     $("outline").style.visibility = "";
     document.querySelector("aside").inert = false;
+    setTool(tool);
     say("");
     $("cropStart").focus();
     const { width, height } = doc().header;
@@ -484,8 +588,9 @@
     return [Math.floor(((e.clientX - box.left) / box.width) * width), Math.floor(((e.clientY - box.top) / box.height) * height)];
   }
   $("canvas").addEventListener("pointerdown", (e) => {
-    if (e.button || drag) return;
+    if (e.button || drag || stroke) return;
     keep();
+    if (tool !== "move") return startStroke(e);
     const [x, y] = point(e), hit = layerAt(doc(), x, y);
     if (hit < 0) return;
     const { header, layers } = doc();
@@ -500,6 +605,8 @@
     $("canvas").setPointerCapture(e.pointerId);
   });
   $("canvas").addEventListener("pointermove", (e) => {
+    if (!stroke || e.pointerId === stroke.pointer) showRing(e);
+    if (stroke) { if (e.pointerId === stroke.pointer) continueStroke(e); return; }
     if (!drag || e.pointerId !== drag.id) return;
     if (!drag.moving && Math.hypot(e.clientX - drag.clientX, e.clientY - drag.clientY) < 3) return;
     drag.moving = true;
@@ -507,6 +614,7 @@
     preview(moveLayer(drag.from, selected, x - drag.x, y - drag.y));
   });
   function endDrag(e) {
+    if (stroke && e.pointerId === stroke.pointer) return endStroke(e.type === "pointercancel");
     if (!drag || e.pointerId !== drag.id) return;
     drag = null;
     if (e.type === "pointercancel") { draft = null; redraw(); } else keep();
@@ -515,7 +623,7 @@
   $("canvas").addEventListener("pointercancel", endDrag);
 
   addEventListener("keydown", (e) => {
-    if ($("newDialog").open || drag) return;
+    if ($("newDialog").open || drag || stroke) return;
     if (crop) {
       if (e.key === "Escape") { e.preventDefault(); endCrop(); }
       if ((e.metaKey || e.ctrlKey) && "sz".includes(e.key.toLowerCase())) e.preventDefault(); // finish cropping first
@@ -529,7 +637,15 @@
     }
     const typing = e.target.matches("input[type=text], input[type=number]");
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); travel(e.shiftKey ? "redo" : "undo"); return; }
-    if (typing || e.target.matches("input, select") || !doc().layers[selected]) return;
+    if (typing || e.target.matches("select")) return;
+    const shortcut = !(e.metaKey || e.ctrlKey || e.altKey) && { v: "move", b: "brush", e: "eraser" }[e.key.toLowerCase()];
+    if (shortcut) return setTool(shortcut);
+    if (tool !== "move" && "[]".includes(e.key)) { // smaller and bigger brush
+      const size = +$("brushSize").value, step = Math.max(1, Math.round(size / 8));
+      $("brushSize").value = e.key === "[" ? size - step : size + step;
+      return showBrush();
+    }
+    if (e.target.matches("input") || !doc().layers[selected]) return;
     if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!step || e.target !== $("canvas")) return;
@@ -555,8 +671,7 @@
       const { width: W, height: H } = next.header, offset = added * 24;
       const layer = makeLayer(file.name.replace(/\.[^.]+$/, "") || "Image", c.width, c.height, ctx.getImageData(0, 0, c.width, c.height).data,
         Math.round((W - c.width) / 2) + offset, Math.round((H - c.height) / 2) + offset);
-      let at = Math.min(selected, next.layers.length);
-      while (at > 0 && next.layers[at - 1].clipped && next.layers[at - 1].depth === next.layers[at]?.depth) at--; // stay above clipped layers
+      const at = placeAbove(next, selected);
       next = addLayer(next, layer, at);
       const fitted = Math.min(1, (W * 0.8) / c.width, (H * 0.8) / c.height);
       if (fitted < 1) next = reshape(next, at, { scale: fitted });
@@ -644,6 +759,8 @@
   const practice = document.createElement("button");
   practice.textContent = "try the practice file";
   practice.addEventListener("click", () => openPsd(makeSample(), "Practice"));
+  setTool("move");
+  showBrush();
   say("");
   $("status").append("Add images or drop them here to start, or ", practice, ".");
   showPanel();
