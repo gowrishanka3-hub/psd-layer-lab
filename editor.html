@@ -24,6 +24,12 @@
   #stage { position: relative; }
   #canvas { width: 100%; display: block; touch-action: none; background: repeating-conic-gradient(#bbb 0 25%, #eee 0 50%) 0 0 / 16px 16px; box-shadow: 0 0 0 1px var(--line); }
   #outline { position: absolute; border: 2px solid var(--accent); pointer-events: none; }
+  #tools { display: contents; }
+  #cropTools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #cropTools input { width: 5em; }
+  #crop { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: crosshair; }
+  #cropBox { position: absolute; outline: 9999px solid rgb(0 0 0 / .6); border: 2px dashed #fff; }
+  aside[inert] { opacity: .45; }
   #status { margin: 10px 0 0; color: var(--soft); min-height: 1.5em; }
   #status.bad { color: var(--bad); font-weight: 600; }
   aside { background: var(--panel); border-left: 1px solid var(--line); padding: 14px; min-width: 0; }
@@ -47,13 +53,24 @@
 
 <header>
   <h1>Layer editor</h1>
+  <div id="tools">
   <button id="add">Add images</button>
   <button id="open">Open a PSD</button>
   <button id="new">New canvas</button>
+  <button id="cropStart">Crop</button>
   <button id="undo">Undo</button>
   <button id="redo">Redo</button>
   <button id="save" class="main">Save PSD</button>
   <button id="export">Export PNG</button>
+  </div>
+  <form id="cropTools" novalidate hidden>
+    <label>Left <input id="cropLeft" type="number"></label>
+    <label>Top <input id="cropTop" type="number"></label>
+    <label>Width <input id="cropWidth" type="number"></label>
+    <label>Height <input id="cropHeight" type="number"></label>
+    <button class="main">Apply crop</button>
+    <button id="cropCancel" type="button">Cancel</button>
+  </form>
   <input id="images" type="file" accept="image/*" multiple hidden>
   <input id="psd" type="file" accept=".psd,.psb" hidden>
 </header>
@@ -62,6 +79,7 @@
   <div id="space"><div id="stage">
     <canvas id="canvas" tabindex="0" aria-label="Your picture. Drag a layer to move it, or use the arrow keys."></canvas>
     <div id="outline" hidden></div>
+    <div id="crop" hidden><div id="cropBox"></div></div>
   </div></div>
   <p id="status" role="status"></p>
 </main>
@@ -81,8 +99,10 @@
     <label for="blend">Blend</label><select id="blend"></select><span></span>
     <label for="opacity">Opacity</label><input id="opacity" type="range" min="0" max="255"><output id="opacityText"></output>
     <label for="size">Size</label><input id="size" type="range" min="1" max="200"><output id="sizeText"></output>
+    <label for="angle">Rotate</label><input id="angle" type="range" min="-180" max="180"><output id="angleText"></output>
   </fieldset>
-  <h2 style="margin-top: 20px">Colors</h2>
+  <div class="row"><button id="turnLeft">↺ Turn left</button><button id="turnRight">↻ Turn right</button></div>
+  <h2>Colors</h2>
   <fieldset id="colors">
     <label for="brightness">Brightness</label><input id="brightness" type="range" min="-100" max="100"><output id="brightnessText"></output>
     <label for="contrast">Contrast</label><input id="contrast" type="range" min="-100" max="100"><output id="contrastText"></output>
@@ -243,10 +263,12 @@
     if (layer) $("blend").value = layer.blend;
     $("opacity").value = layer?.opacity ?? 255;
     $("opacityText").textContent = layer ? percent(layer.opacity) : "";
-    const size = layer?.art ? Math.round((layer.art.width / (layer.original || layer.art).width) * 100) : 100;
-    $("size").disabled = !layer?.art || !!layer.maskArt;
+    const size = Math.round((layer?.scale ?? 1) * 100), angle = layer?.angle ?? 0;
+    for (const id of ["size", "angle", "turnLeft", "turnRight"]) $(id).disabled = !layer?.art || !!layer.maskArt;
     $("size").value = size;
     $("sizeText").textContent = layer?.art ? `${size}%` : "";
+    $("angle").value = angle;
+    $("angleText").textContent = layer?.art ? `${angle}°` : "";
     $("colors").disabled = !layer?.art;
     for (const id of COLORS) {
       $(id).value = layer?.adjust?.[id] ?? 0;
@@ -264,7 +286,7 @@
 
   function showNotes(layers, layer) {
     const notes = [];
-    if (layer?.maskArt) notes.push("Layers with a mask can't be resized yet.");
+    if (layer?.maskArt) notes.push("Layers with a mask can't be resized or rotated yet.");
     const missing = new Set(layers.flatMap((l) => [...(l.notDrawn || [])]));
     for (const l of layers) if (l.problem) notes.push(`"${l.name}" couldn't be read.`);
     if (missing.size) notes.push(`This file uses features that aren't drawn: ${[...missing].join(", ")}.`);
@@ -280,15 +302,21 @@
   });
   $("size").addEventListener("input", (e) => {
     $("sizeText").textContent = `${e.target.value}%`;
-    preview(resize(doc(), selected, e.target.value / 100));
+    preview(reshape(doc(), selected, { scale: e.target.value / 100 }));
   });
+  $("angle").addEventListener("input", (e) => {
+    $("angleText").textContent = `${e.target.value}°`;
+    preview(reshape(doc(), selected, { angle: +e.target.value }));
+  });
+  $("turnLeft").addEventListener("click", () => turn(-90));
+  $("turnRight").addEventListener("click", () => turn(90));
   for (const id of COLORS)
     $(id).addEventListener("input", (e) => {
       $(`${id}Text`).textContent = signed(+e.target.value);
       preview(adjustLayer(doc(), selected, { [id]: +e.target.value }));
     });
   $("plain").addEventListener("click", () => apply(adjustLayer(doc(), selected, NO_CHANGE)));
-  for (const id of ["opacity", "size", ...COLORS]) $(id).addEventListener("change", keep);
+  for (const id of ["opacity", "size", "angle", ...COLORS]) $(id).addEventListener("change", keep);
   $("up").addEventListener("click", () => { const r = stepLayer(doc(), selected, true); apply(r.doc, r.index); });
   $("down").addEventListener("click", () => { const r = stepLayer(doc(), selected, false); apply(r.doc, r.index); });
   $("copy").addEventListener("click", () => apply(duplicateLayer(doc(), selected)));
@@ -302,7 +330,7 @@
     apply(next, Math.max(0, Math.min(selected, next.layers.length - 1)));
   }
 
-  // ---- Resizing: always from the original pixels, so quality isn't lost twice ----
+  // ---- Resizing and rotating: always from the original pixels, so quality isn't lost twice ----
   function toCanvas({ width, height, rgba }) {
     const c = document.createElement("canvas");
     c.width = width;
@@ -311,24 +339,143 @@
     return c;
   }
   const originals = new WeakMap();
-  function scaled(original, width, height) {
-    if (width === original.width && height === original.height) return original;
+  function redrawn(original, width, height, angle) {
+    if (angle % 90 === 0) {
+      if (width === original.width && height === original.height) return quarterTurns(original, angle / 90);
+      if (angle) return quarterTurns(redrawn(original, width, height, 0), angle / 90);
+    }
     if (!originals.has(original)) originals.set(original, toCanvas(original));
-    const c = document.createElement("canvas");
-    c.width = width;
-    c.height = height;
+    const c = document.createElement("canvas"), box = rotatedSize(width, height, angle);
+    c.width = box.width;
+    c.height = box.height;
     const ctx = c.getContext("2d", { willReadFrequently: true });
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(originals.get(original), 0, 0, width, height);
-    return { width, height, rgba: ctx.getImageData(0, 0, width, height).data };
+    ctx.translate(box.width / 2, box.height / 2);
+    ctx.rotate((angle * Math.PI) / 180);
+    ctx.drawImage(originals.get(original), -width / 2, -height / 2, width, height);
+    return { ...box, rgba: ctx.getImageData(0, 0, box.width, box.height).data };
   }
-  function resize(d, index, scale) {
+  function reshape(d, index, { scale, angle }) {
     const l = d.layers[index], original = l.original || l.plain || l.art;
-    scale = Math.min(scale, Math.sqrt(16e6 / (original.width * original.height)));
-    const width = Math.max(1, Math.round(original.width * scale)), height = Math.max(1, Math.round(original.height * scale));
-    const left = Math.round((l.left + l.right - width) / 2), top = Math.round((l.top + l.bottom - height) / 2);
-    return setLayer(d, index, { ...setPixels(l, scaled(original, width, height)), original, left, top, right: left + width, bottom: top + height });
+    scale = Math.min(scale ?? l.scale ?? 1, Math.sqrt(16e6 / (original.width * original.height)));
+    angle ??= l.angle ?? 0;
+    const size = (n) => Math.max(1, Math.round(n * scale));
+    const pixels = redrawn(original, size(original.width), size(original.height), angle);
+    return setLayer(d, index, { ...setPixels(l, pixels), original, scale, angle, ...placeInMiddle(l, pixels.width, pixels.height) });
   }
+  function turn(degrees) {
+    let angle = (doc().layers[selected].angle ?? 0) + degrees;
+    if (angle > 180) angle -= 360;
+    if (angle <= -180) angle += 360;
+    apply(reshape(doc(), selected, { angle }));
+  }
+
+  // ---- Cropping ----
+  let crop = null, cropDrag = null; // crop is the box being chosen, in picture pixels
+  const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+  function startCrop() {
+    keep();
+    const { width, height } = doc().header;
+    crop = { left: 0, top: 0, right: width, bottom: height };
+    $("tools").hidden = true;
+    $("cropTools").hidden = $("crop").hidden = false;
+    $("outline").style.visibility = "hidden";
+    document.querySelector("aside").inert = true;
+    showCrop();
+    say("Drag on the picture to choose what to keep. Drag an edge or corner to adjust it.");
+    $("cropWidth").focus();
+  }
+  function endCrop(area) {
+    if (!crop) return;
+    crop = cropDrag = null;
+    $("tools").hidden = false;
+    $("cropTools").hidden = $("crop").hidden = true;
+    $("outline").style.visibility = "";
+    document.querySelector("aside").inert = false;
+    say("");
+    $("cropStart").focus();
+    const { width, height } = doc().header;
+    if (!area || (area.right - area.left === width && area.bottom - area.top === height)) return;
+    apply(cropDocument(doc(), area));
+    say(`Cropped to ${area.right - area.left} × ${area.bottom - area.top}. Undo brings the rest back.`);
+  }
+  function showCrop() {
+    const { width, height } = doc().header, share = (n, all) => `${(n / all) * 100}%`;
+    Object.assign($("cropBox").style, { left: share(crop.left, width), top: share(crop.top, height),
+      width: share(crop.right - crop.left, width), height: share(crop.bottom - crop.top, height) });
+    const values = { cropLeft: crop.left, cropTop: crop.top, cropWidth: crop.right - crop.left, cropHeight: crop.bottom - crop.top };
+    for (const id in values) $(id).value = values[id];
+  }
+  for (const id of ["cropLeft", "cropTop", "cropWidth", "cropHeight"])
+    $(id).addEventListener("change", () => {
+      const { width, height } = doc().header, old = { cropLeft: crop.left, cropTop: crop.top, cropWidth: crop.right - crop.left, cropHeight: crop.bottom - crop.top };
+      const value = (field) => ($(field).value === "" ? old[field] : Math.round(+$(field).value)); // blank keeps the old number
+      const left = clamp(value("cropLeft"), 0, width - 1), top = clamp(value("cropTop"), 0, height - 1);
+      crop = { left, top, right: clamp(left + value("cropWidth"), left + 1, width), bottom: clamp(top + value("cropHeight"), top + 1, height) };
+      showCrop();
+    });
+
+  // Which edges are near the pointer: "", "left", "right top" and so on.
+  function edgesNear(e) {
+    const box = $("cropBox").getBoundingClientRect(), near = e.pointerType === "touch" ? 24 : 12, edges = [];
+    if (e.clientX < box.left - near || e.clientX > box.right + near || e.clientY < box.top - near || e.clientY > box.bottom + near) return edges;
+    const pick = (at, low, high, names) => {
+      const a = Math.abs(at - low), b = Math.abs(at - high);
+      if (Math.min(a, b) <= near) edges.push(a < b ? names[0] : names[1]);
+    };
+    pick(e.clientX, box.left, box.right, ["left", "right"]);
+    pick(e.clientY, box.top, box.bottom, ["top", "bottom"]);
+    return edges;
+  }
+  const isWhole = () => crop.right - crop.left === doc().header.width && crop.bottom - crop.top === doc().header.height;
+  const isInside = (x, y) => x >= crop.left && x < crop.right && y >= crop.top && y < crop.bottom;
+  function cropPoint(e) {
+    const box = $("canvas").getBoundingClientRect(), { width, height } = doc().header;
+    return [((e.clientX - box.left) / box.width) * width, ((e.clientY - box.top) / box.height) * height];
+  }
+  $("crop").addEventListener("pointerdown", (e) => {
+    if (e.button || cropDrag) return;
+    const [x, y] = cropPoint(e), edges = edgesNear(e);
+    const kind = edges.length ? "edges" : isInside(x, y) && !isWhole() ? "move" : "new";
+    cropDrag = { id: e.pointerId, x, y, edges, kind, from: crop, clientX: e.clientX, clientY: e.clientY, moving: false };
+    $("crop").setPointerCapture(e.pointerId);
+  });
+  $("crop").addEventListener("pointermove", (e) => {
+    if (!cropDrag) {
+      const edges = edgesNear(e), [x, y] = cropPoint(e);
+      const slope = edges.length === 2 && (edges[0] === "left") === (edges[1] === "top") ? "nwse" : "nesw";
+      $("crop").style.cursor = edges.length === 2 ? `${slope}-resize` : edges.length ? (/left|right/.test(edges[0]) ? "ew-resize" : "ns-resize")
+        : isInside(x, y) && !isWhole() ? "move" : "crosshair";
+      return;
+    }
+    if (e.pointerId !== cropDrag.id) return;
+    if (!cropDrag.moving && Math.hypot(e.clientX - cropDrag.clientX, e.clientY - cropDrag.clientY) < 3) return;
+    cropDrag.moving = true;
+    const { width, height } = doc().header, { from, edges, kind } = cropDrag, [x, y] = cropPoint(e);
+    if (kind === "move") {
+      const dx = clamp(Math.round(x - cropDrag.x), -from.left, width - from.right), dy = clamp(Math.round(y - cropDrag.y), -from.top, height - from.bottom);
+      crop = { left: from.left + dx, right: from.right + dx, top: from.top + dy, bottom: from.bottom + dy };
+    } else if (kind === "edges") {
+      crop = { ...from };
+      const dx = Math.round(x - cropDrag.x), dy = Math.round(y - cropDrag.y);
+      if (edges.includes("left")) crop.left = clamp(from.left + dx, 0, from.right - 1);
+      if (edges.includes("right")) crop.right = clamp(from.right + dx, from.left + 1, width);
+      if (edges.includes("top")) crop.top = clamp(from.top + dy, 0, from.bottom - 1);
+      if (edges.includes("bottom")) crop.bottom = clamp(from.bottom + dy, from.top + 1, height);
+    } else {
+      const span = (a, b, all) => {
+        const low = clamp(Math.floor(Math.min(a, b)), 0, all - 1);
+        return [low, clamp(Math.ceil(Math.max(a, b)), low + 1, all)];
+      };
+      const [left, right] = span(cropDrag.x, x, width), [top, bottom] = span(cropDrag.y, y, height);
+      crop = { left, right, top, bottom };
+    }
+    showCrop();
+  });
+  for (const type of ["pointerup", "pointercancel"]) $("crop").addEventListener(type, (e) => { if (e.pointerId === cropDrag?.id) cropDrag = null; });
+  $("cropStart").addEventListener("click", startCrop);
+  $("cropCancel").addEventListener("click", () => endCrop());
+  $("cropTools").addEventListener("submit", (e) => { e.preventDefault(); endCrop(crop); });
 
   // ---- Moving on the canvas ----
   let drag = null;
@@ -369,6 +516,11 @@
 
   addEventListener("keydown", (e) => {
     if ($("newDialog").open || drag) return;
+    if (crop) {
+      if (e.key === "Escape") { e.preventDefault(); endCrop(); }
+      if ((e.metaKey || e.ctrlKey) && "sz".includes(e.key.toLowerCase())) e.preventDefault(); // finish cropping first
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       if (document.activeElement.id === "name") document.activeElement.blur(); // finishes a rename first
@@ -407,7 +559,7 @@
       while (at > 0 && next.layers[at - 1].clipped && next.layers[at - 1].depth === next.layers[at]?.depth) at--; // stay above clipped layers
       next = addLayer(next, layer, at);
       const fitted = Math.min(1, (W * 0.8) / c.width, (H * 0.8) / c.height);
-      if (fitted < 1) next = resize(next, at, fitted);
+      if (fitted < 1) next = reshape(next, at, { scale: fitted });
       selected = at;
       added++;
     }
@@ -417,6 +569,7 @@
   }
 
   async function openPsd(bytes, name) {
+    endCrop();
     say("Opening…");
     try {
       const psd = readPsd(bytes);
@@ -433,6 +586,7 @@
 
   async function take(files) {
     files = [...files];
+    if (files.length) endCrop();
     const psd = files.find((f) => /\.ps[db]$/i.test(f.name));
     if (psd) await openPsd(new Uint8Array(await psd.arrayBuffer()), psd.name.replace(/\.[^.]+$/, ""));
     else if (files.length) await addImages(files);

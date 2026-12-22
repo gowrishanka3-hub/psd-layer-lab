@@ -116,6 +116,44 @@ function layerAt({ layers }, x, y) {
   return -1;
 }
 
+// ---- Rotating and cropping ----
+// A quarter turn only moves pixels to new places, so it is always exact.
+function quarterTurns(art, turns) {
+  turns = ((turns % 4) + 4) % 4;
+  if (!turns) return art;
+  const { width: w, height: h } = art, side = turns % 2 === 1;
+  const width = side ? h : w, height = side ? w : h, out = new Uint8ClampedArray(art.rgba.length);
+  const from = new Uint32Array(art.rgba.slice().buffer), to = new Uint32Array(out.buffer); // one number per pixel
+  for (let y = 0, i = 0; y < h; y++)
+    for (let x = 0; x < w; x++, i++)
+      to[turns === 1 ? x * width + h - 1 - y : turns === 2 ? to.length - 1 - i : (w - 1 - x) * width + y] = from[i];
+  return { width, height, rgba: out };
+}
+
+// The box that a rotated picture needs.
+function rotatedSize(width, height, angle) {
+  const cos = Math.abs(Math.cos((angle * Math.PI) / 180)), sin = Math.abs(Math.sin((angle * Math.PI) / 180));
+  return { width: Math.ceil(width * cos + height * sin - 1e-6), height: Math.ceil(width * sin + height * cos - 1e-6) };
+}
+
+// Where a layer goes when its size changes but its middle stays put. Half
+// pixels can't be drawn, so "half" remembers them; otherwise the layer would
+// creep a little with every change.
+function placeInMiddle(layer, width, height) {
+  const [hx, hy] = layer.half || [0, 0];
+  const x = (layer.left + layer.right) / 2 + hx, y = (layer.top + layer.bottom) / 2 + hy;
+  const left = Math.floor(x - width / 2), top = Math.floor(y - height / 2);
+  return { left, top, right: left + width, bottom: top + height, half: [x - left - width / 2, y - top - height / 2] };
+}
+
+// Cropping shrinks the canvas and slides every layer to match. The pixels
+// outside are kept, so a layer can still be dragged back into view.
+function cropDocument(doc, { left, top, right, bottom }) {
+  const move = (box) => moveBox(box, -left, -top);
+  return { ...doc, header: { ...doc.header, width: right - left, height: bottom - top },
+    layers: doc.layers.map((l) => ({ ...move(l), maskArt: move(l.maskArt) })) };
+}
+
 // ---- Color adjustments ----
 // Each goes from -100 to 100, and 0 means no change.
 const NO_CHANGE = { brightness: 0, contrast: 0, saturation: 0 };
@@ -167,4 +205,4 @@ class History {
 }
 
 if (typeof module !== "undefined")
-  module.exports = { newDocument, makeLayer, setLayer, moveLayer, removeLayer, addLayer, duplicateLayer, reorderLayer, stepLayer, layerArea, joinAreas, layerAt, NO_CHANGE, adjustColors, setPixels, adjustLayer, History };
+  module.exports = { newDocument, makeLayer, setLayer, moveLayer, removeLayer, addLayer, duplicateLayer, reorderLayer, stepLayer, layerArea, joinAreas, layerAt, quarterTurns, rotatedSize, placeInMiddle, cropDocument, NO_CHANGE, adjustColors, setPixels, adjustLayer, History };

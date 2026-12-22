@@ -115,6 +115,38 @@ const tree = () => E.newDocument(10, 10, [item("A"), item("F", 0, "folder"), ite
     assert.notDeepEqual(first.layers[i].art.rgba, sample.layers[i].art.rgba);
   });
 
+  await test("quarter turns are exact", () => {
+    const art = { width: 3, height: 2, rgba: Uint8ClampedArray.from([1, 2, 3, 4, 5, 6].flatMap((n) => [n, 0, n * 2, 200 + n])) };
+    const show = (a) => [a.width, a.height, Array.from({ length: 6 }, (_, i) => a.rgba[i * 4]).join("")];
+    assert.deepEqual(show(E.quarterTurns(art, 1)), [2, 3, "415263"]); // clockwise
+    assert.deepEqual(show(E.quarterTurns(art, 2)), [3, 2, "654321"]);
+    assert.deepEqual(show(E.quarterTurns(art, -1)), [2, 3, "362514"]);
+    let turned = art;
+    for (let i = 0; i < 4; i++) turned = E.quarterTurns(turned, 1);
+    assert.deepEqual(turned, art);
+  });
+
+  await test("the box around a rotated layer", () => {
+    assert.deepEqual(E.rotatedSize(30, 20, 0), { width: 30, height: 20 });
+    assert.deepEqual(E.rotatedSize(30, 20, -90), { width: 20, height: 30 });
+    assert.deepEqual(E.rotatedSize(100, 100, 45), { width: 142, height: 142 });
+  });
+
+  await test("resizing and rotating don't make a layer creep", () => {
+    let layer = { left: 10, top: 20, right: 41, bottom: 50 };
+    for (let i = 0; i < 500; i++) layer = { ...layer, ...E.placeInMiddle(layer, 20 + ((i * 7) % 31), 15 + ((i * 11) % 40)) };
+    const { left, top, right, bottom } = E.placeInMiddle(layer, 31, 30);
+    assert.deepEqual([left, top, right, bottom], [10, 20, 41, 50]);
+  });
+
+  await test("cropping", () => {
+    const area = { left: 30, top: 25, right: 200, bottom: 140 }, cropped = E.cropDocument(sample, area);
+    assert.deepEqual(cropped.header, { width: 170, height: 115 });
+    assert.deepEqual(stackLayers(cropped), stackLayers(sample, area)); // the same picture, cut out
+    const back = E.cropDocument(cropped, { left: -30, top: -25, right: 210, bottom: 135 });
+    assert.deepEqual(stackLayers(back), stackLayers(sample)); // nothing outside was lost
+  });
+
   await test("undo and redo", () => {
     const h = new E.History(1, 3);
     [2, 3, 4, 5].forEach((d) => h.add(d));

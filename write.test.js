@@ -61,6 +61,8 @@ async function roundTrip(doc) {
     await roundTrip(doc);
   });
 
+  await test("a cropped document survives, hidden edges included", () => roundTrip(E.cropDocument(sample, { left: 41, top: 33, right: 180, bottom: 120 })));
+
   await test("folders inside folders, empty folders and folder masks survive", async () => {
     const folder = (name, depth, props) => ({ ...E.makeLayer(name, 0, 0, null), kind: "folder", blend: "pass", art: null, depth, ...props });
     const leaf = (name, depth, props) => ({ ...E.makeLayer(name, 6, 5, noise(30), 3, 2), depth, ...props });

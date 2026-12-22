@@ -9,8 +9,8 @@ Open `index.html` in a browser. A practice file loads by itself.
 ## The layer editor
 
 `editor.html` is a simple layered image editor built on the same engine. Add
-images, open a PSD, move, resize, reorder, blend, adjust colors, undo, save as
-a layered PSD, and export a PNG. PSDs are saved as 8-bit RGB, with color
+images, open a PSD, move, resize, rotate, reorder, blend, adjust colors, crop,
+undo, save as a layered PSD, and export a PNG. PSDs are saved as 8-bit RGB, with color
 adjustments baked into the pixels. Layer effects, adjustment layers,
 vector masks and switched-off masks are left out, and the editor says so.
 
